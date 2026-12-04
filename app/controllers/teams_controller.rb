@@ -4,20 +4,52 @@ class TeamsController < ApplicationController
 
   load_and_authorize_resource class: Team
 
+  
+  #play around with this for ta access
   def index
-    @students = Student.where(semester_id: session[:last_viewed_semester_id]).order(:full_name)
-    
-    if current_user.role == "student"
+    if current_user.ta?
+      # Get the semester associated with the TA's assigned teams.
+      @current_semester = current_user.assigned_teams
+                                      .joins(:semester)
+                                      .first&.semester
+
+      if @current_semester
+        session[:last_viewed_semester_id] = @current_semester.id
+      end
+
+      @teams = current_user.assigned_teams
+                          .where(semester_id: @current_semester&.id)
+
+      @students = Student.joins(:teams)
+                        .where(teams: { id: @teams.select(:id) })
+                        .distinct
+                        .order(:full_name)
+
+    elsif current_user.student?
+      @current_semester = Semester.find_by(
+        id: session[:last_viewed_semester_id]
+      )
       @teams = current_user.student ? current_user.student.teams : Team.none
+      @students = Student.none
+
     else
-      @teams = Team.where(semester_id: session[:last_viewed_semester_id])
+      @current_semester = Semester.find_by(
+        id: session[:last_viewed_semester_id]
+      )
+      @teams = Team.where(semester_id: @current_semester&.id)
+      @students = Student.where(
+        semester_id: @current_semester&.id
+      ).order(:full_name)
     end
 
     @team = Team.new
     render :index
   end
 
+
+  
   def show
+    authorize! :read, @team
     @team_members = @team.students
     render :show
   end
@@ -26,19 +58,48 @@ class TeamsController < ApplicationController
     @team = Team.new
   end
 
+  
   def create
     @team = Team.new(team_params)
-    @team.semester = Semester.find(session[:last_viewed_semester_id])
+    @current_semester = Semester.find_by(
+      id: session[:last_viewed_semester_id]
+    )
+
+    unless @current_semester
+      return redirect_to semesters_path, alert: "Please select a semester first."
+    end
+
+    @team.semester = @current_semester
     authorize! :create, @team
 
     if @team.save
-      redirect_to teams_path, notice: 'Team was successfully created.'
+      # Automatically assign a newly created team to its TA.
+      if current_user.ta?
+        current_user.user_teams.create!(team: @team)
+      end
+
+      redirect_to teams_path, notice: "Team was successfully created."
     else
-      @semesters = Semester.all
-      @teams = Team.all 
-      render :index
+      if current_user.ta?
+        @teams = current_user.assigned_teams.where(
+          semester_id: @current_semester.id
+        )
+
+        @students = Student.joins(:teams)
+                          .where(teams: { id: @teams.select(:id) })
+                          .distinct
+                          .order(:full_name)
+      else
+        @teams = Team.where(semester_id: @current_semester.id)
+        @students = Student.where(
+          semester_id: @current_semester.id
+        ).order(:full_name)
+      end
+
+      render :index, status: :unprocessable_entity
     end
   end
+
 
   def import_csv
     semester_id = session[:last_viewed_semester_id]
@@ -77,7 +138,6 @@ class TeamsController < ApplicationController
   end
 
   def destroy
-    @team = Team.find(params[:id])
     @team.destroy
     redirect_to teams_path, notice: 'Team was successfully deleted.'
   end
@@ -110,6 +170,14 @@ class TeamsController < ApplicationController
 
   def set_team
     @team = Team.find(params[:id])
+
+    if current_user.ta? &&
+      !current_user.assigned_teams.exists?(
+        id: @team.id,
+        semester_id: session[:last_viewed_semester_id]
+      )
+      raise CanCan::AccessDenied
+    end
   end
 
   def team_params

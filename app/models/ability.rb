@@ -47,33 +47,33 @@ class Ability
       if user.student?
         can :read, Semester
         can :read, Sprint
-        can :read, Team
-        can :read, Team, user_teams: { user_id: user.id } # Students can view teams they belong to
+        can :read, Student, user_id: user.id  # Students can only view their own student record
+        can :read, Team, students: { user_id: user.id }  #Students can only view teams they belong to
         can :read, Repository
-        # can :read, Repository, team: { user_teams: { user_id: user.id } }
       end
 
       # TA abilities
       if user.ta?
         can :read, User
         can :modify, User
-        # TAs can manage users except admins
         can :update, User do |user_to_update|
           !user_to_update.admin?
         end
 
         can :read, Semester
-        # Team
-        can :read, Team
+
+        # Team access: only teams assigned to this TA
+        can :read, Team, user_teams: { user_id: user.id }
+        can :modify, Team, user_teams: { user_id: user.id }
+
+        # Allow TAs to create teams
         can :create, Team
-        can :modify, Team
-        can :add_member, Team
-        can :remove_member, Team
-        can :manage, UserTeam
+
         # Repository
         can :read, Repository
         can :create, Repository
         can :update, Repository
+
         # Sprint
         can :read, Sprint
         can :create, Sprint
